@@ -1,0 +1,278 @@
+{
+  "name": "Procurement - Hybrid Retrieval",
+  "nodes": [
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  \"model\": \"openai/text-embedding-3-small\",\n  \"input\": $json.chatInput\n}) }}\n ",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "688ba59a-5224-4c75-8a71-94d428072975",
+      "name": "Generate Question Embedding"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-PINECONE-INDEX-HOST/namespaces/procurement-26d/documents/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "pineconeApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Pinecone-Api-Version",
+              "value": "2026-10"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "=\n{{ JSON.stringify({\n  \"top_k\": 10,\n  \"score_by\": [\n    {\n      \"type\": \"dense_vector\",\n      \"fields\": [\"embedding\"],\n      \"values\": $json.data[0].embedding\n    },\n    {\n      \"type\": \"text\",\n      \"fields\": [\"chunk_text\"],\n      \"query\": $('When chat message received').first().json.chatInput\n    }\n  ],\n  \"fusion\": {\n    \"type\": \"rrf\",\n    \"rank_constant\": 60,\n    \"include_scores\": true\n  },\n  \"include_fields\": [\n    \"title\",\n    \"chunk_text\",\n    \"source\",\n    \"release\",\n    \"chunk_number\"\n  ]\n}) }}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "62c1abc4-f07e-4457-89fe-aaa739d79dd8",
+      "name": "Search Pinecone"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "34af7c5f-73a0-4693-8f65-0a16c57cf011",
+              "name": "question",
+              "value": "={{ $('When chat message received').first().json.chatInput }}",
+              "type": "string"
+            },
+            {
+              "id": "0e43bee0-7c73-4fd9-afdb-d03b356133d4",
+              "name": "=context",
+              "value": "=\n{{ $json.data.map((r, i) => {\n  const m = $('Search Pinecone').first().json.matches[r.index];\n  return [\n    `Source ${i + 1}`,\n    `Title: ${m.title}`,\n    `Release: ${m.release}`,\n    `Document: ${m.source}`,\n    `Chunk Number: ${m.chunk_number}`,\n    `Hybrid Score: ${m._score}`,\n    `Rerank Score: ${r.score}`,\n    `Content: ${m.chunk_text}`\n  ].join('\\n');\n}).join('\\n\\n---\\n\\n') }}\n",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        896,
+        0
+      ],
+      "id": "1ce864ac-2946-45ae-84f5-10ca09b9d56c",
+      "name": "Prepare RAG Context"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  \"model\": \"openai/gpt-4o-mini\",\n  \"temperature\": 0.1,\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are an expert Oracle Fusion Cloud Procurement implementation consultant. Answer questions using only the provided Oracle documentation context. Provide clear, accurate and step-by-step instructions wherever supported by the context. Cite the source and chunk number. If the context does not contain sufficient information, explicitly state that. Do not invent configuration steps or navigation paths.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Question:\\n\" + $json.question +\n        \"\\n\\nOracle Documentation Context:\\n\" +\n        $json.context\n    }\n  ]\n}) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "bfcc2fea-5e54-4c58-85cc-2fac03c12846",
+      "name": "Generate RAG Answer"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "53431124-84bc-4923-9f84-e4a3d3f4a49d",
+              "name": "question",
+              "value": "={{ $('Prepare RAG Context').first().json.question }}",
+              "type": "string"
+            },
+            {
+              "id": "c4241abf-407a-4bb3-8f55-680105425f7e",
+              "name": "output",
+              "value": "={{ $json.choices[0].message.content }}",
+              "type": "string"
+            },
+            {
+              "id": "5f0f7f19-711a-4f58-bd3e-20e734dd8dfd",
+              "name": "model",
+              "value": "={{ $json.model }}",
+              "type": "string"
+            },
+            {
+              "id": "df483ac3-ad4b-47c8-b188-713d19100386",
+              "name": "total_tokens",
+              "value": "={{ $json.usage.total_tokens }}",
+              "type": "number"
+            },
+            {
+              "id": "d1816bdc-cc28-4501-8344-5a36e121be80",
+              "name": "cost",
+              "value": "={{ $json.usage.cost }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "bbb1e30a-7d74-4da0-83b3-65511450132e",
+      "name": "Format RAG Response"
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseMode": "lastNode"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        32,
+        0
+      ],
+      "id": "d7932db1-3f5e-4cce-9e9e-1ead4347b909",
+      "name": "When chat message received"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.pinecone.io/rerank",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "pineconeApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Pinecone-Api-Version",
+              "value": "2026-10"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "=\n{{ JSON.stringify({\n  \"model\": \"bge-reranker-v2-m3\",\n  \"query\": $('When chat message received').first().json.chatInput,\n  \"top_n\": 5,\n  \"return_documents\": true,\n  \"rank_fields\": [\"text\"],\n  \"documents\": $json.matches.map(m => ({\n    \"id\": m._id,\n    \"text\": m.chunk_text\n  }))\n}) }}\n\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        0
+      ],
+      "id": "49828483-6fc5-448f-84b3-f69b6d288d90",
+      "name": "Rerank Search Results"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Generate Question Embedding": {
+      "main": [
+        [
+          {
+            "node": "Search Pinecone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Pinecone": {
+      "main": [
+        [
+          {
+            "node": "Rerank Search Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare RAG Context": {
+      "main": [
+        [
+          {
+            "node": "Generate RAG Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate RAG Answer": {
+      "main": [
+        [
+          {
+            "node": "Format RAG Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "Generate Question Embedding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rerank Search Results": {
+      "main": [
+        [
+          {
+            "node": "Prepare RAG Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
